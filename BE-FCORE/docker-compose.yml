@@ -1,0 +1,19 @@
+# Base de datos local para desarrollo del backend.
+# Las credenciales salen de BE-FCORE/.env (plantilla: .env.example); no se versionan.
+#   cp .env.example .env && docker compose up -d
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.17.2-pg14
+    container_name: fcore_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fcore_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en BE-FCORE/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-fcore_db}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - fcore_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  fcore_data:

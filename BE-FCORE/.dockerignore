@@ -1,0 +1,14 @@
+# Nada de secretos ni entornos locales dentro de la imagen
+.env
+.env.*
+!.env.example
+env/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+reports/
+*.egg-info/
+tests/
+*.db
