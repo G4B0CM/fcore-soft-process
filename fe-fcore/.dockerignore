@@ -1,0 +1,9 @@
+# Nada de secretos ni artefactos locales dentro de la imagen
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+reports/
+coverage/
+npm-debug.log*
