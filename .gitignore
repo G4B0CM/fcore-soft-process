@@ -53,7 +53,7 @@ charts/*.tgz
 *.tfvars
 !*.tfvars.example
 crash.log
-.terraform.lock.hcl
+# (.terraform.lock.hcl SÍ se versiona: fija las versiones de los providers)
 
 # --- Herramientas de IA y agentes (configuración local) ---------------
 .claude/settings.local.json
@@ -90,7 +90,12 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+BE-FCORE/env/
+*.egg-info/
+*.db
 .pytest_cache/
+reports/
+.next/
 node_modules/
 dist/
 build/
