@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web-bluegreen
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: bluegreen.fcore.test          # usuarios → versión activa
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-bluegreen-active
+                port:
+                  name: http
+    - host: preview.bluegreen.fcore.test  # equipo de QA → versión en validación
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-bluegreen-preview
+                port:
+                  name: http

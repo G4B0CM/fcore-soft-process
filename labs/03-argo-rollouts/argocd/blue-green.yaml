@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rollouts-blue-green
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/G4B0CM/fcore-soft-process.git
+    targetRevision: main
+    path: labs/03-argo-rollouts/blue-green
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rollouts-bluegreen
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true   # Git es la fuente de verdad: el rollback definitivo se hace con git revert
+    syncOptions:
+      - CreateNamespace=true

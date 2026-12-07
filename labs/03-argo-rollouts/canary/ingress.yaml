@@ -1,0 +1,19 @@
+# Ingress estable: los usuarios entran siempre por aquí. Durante el despliegue Argo Rollouts
+# crea una copia con las anotaciones canary de NGINX y le asigna el porcentaje de cada etapa.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web-canary
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: canary.fcore.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-canary-stable
+                port:
+                  name: http

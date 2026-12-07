@@ -1,0 +1,54 @@
+# Rollout en lugar de Deployment: Argo Rollouts administra los ReplicaSets y mueve el
+# tráfico por etapas a través del Ingress NGINX (pesos exactos, no aproximados por pods).
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: web-canary
+  labels:
+    app: web-canary
+spec:
+  replicas: 5
+  revisionHistoryLimit: 5
+  # Volver a una de las 3 últimas versiones salta las etapas: el rollback es inmediato
+  rollbackWindow:
+    revisions: 3
+  selector:
+    matchLabels:
+      app: web-canary
+  template:
+    metadata:
+      labels:
+        app: web-canary
+    spec:
+      containers:
+        - name: web
+          # v1 = blue · v2 = yellow · versión defectuosa para simular el problema = bad-red
+          image: argoproj/rollouts-demo:blue
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+  strategy:
+    canary:
+      stableService: web-canary-stable     # recibe el tráfico de la versión estable
+      canaryService: web-canary-canary     # recibe el tráfico de la versión nueva
+      trafficRouting:
+        nginx:
+          stableIngress: web-canary        # Argo Rollouts crea un Ingress canary con el peso
+      abortScaleDownDelaySeconds: 30
+      steps:
+        - setWeight: 20
+        - pause: {}                 # validación manual obligatoria: requiere "promote"
+        - setWeight: 40
+        - pause: { duration: 2m }   # ventana para validar; se puede promover antes o abortar
+        - setWeight: 60
+        - pause: { duration: 2m }
+        - setWeight: 80
+        - pause: {}                 # última validación manual antes del 100 %

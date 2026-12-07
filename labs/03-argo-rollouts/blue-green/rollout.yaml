@@ -1,0 +1,45 @@
+# Blue-Green: la versión nueva se levanta completa junto a la actual y se prueba por el
+# Service de preview. Los usuarios cambian de versión de golpe solo al promover manualmente.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: web-bluegreen
+  labels:
+    app: web-bluegreen
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  # Volver a una de las 3 últimas versiones salta las etapas: el rollback es inmediato
+  rollbackWindow:
+    revisions: 3
+  selector:
+    matchLabels:
+      app: web-bluegreen
+  template:
+    metadata:
+      labels:
+        app: web-bluegreen
+    spec:
+      containers:
+        - name: web
+          # v1 = blue · v2 = yellow · versión defectuosa para simular el problema = bad-red
+          image: argoproj/rollouts-demo:blue
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+  strategy:
+    blueGreen:
+      activeService: web-bluegreen-active     # tráfico de los usuarios
+      previewService: web-bluegreen-preview   # tráfico de validación de la versión nueva
+      autoPromotionEnabled: false             # promoción manual obligatoria
+      # La versión anterior sigue encendida 10 min tras promover: el rollback es instantáneo
+      scaleDownDelaySeconds: 600
+      abortScaleDownDelaySeconds: 30

@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-bluegreen-active
+spec:
+  selector:
+    app: web-bluegreen
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-bluegreen-preview
+spec:
+  selector:
+    app: web-bluegreen
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
