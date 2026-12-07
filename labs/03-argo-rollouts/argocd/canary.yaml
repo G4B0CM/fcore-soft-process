@@ -18,3 +18,11 @@ spec:
       selfHeal: true   # Git es la fuente de verdad: el rollback definitivo se hace con git revert
     syncOptions:
       - CreateNamespace=true
+    # Reintentos con espera creciente: tolera fallos transitorios (p. ej. un namespace
+    # que aún se está borrando) sin intervención manual.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

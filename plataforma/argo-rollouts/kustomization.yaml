@@ -1,0 +1,11 @@
+# Controlador y dashboard de Argo Rollouts con versión fija. Instalar con:
+#   kubectl apply -k plataforma/argo-rollouts --server-side --force-conflicts
+# (--server-side es obligatorio: las CRD superan el límite de anotaciones de apply clásico)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argo-rollouts
+resources:
+  - namespace.yaml
+  - https://github.com/argoproj/argo-rollouts/releases/download/v1.10.2/install.yaml
+  - https://github.com/argoproj/argo-rollouts/releases/download/v1.10.2/dashboard-install.yaml
+  - ingress.yaml

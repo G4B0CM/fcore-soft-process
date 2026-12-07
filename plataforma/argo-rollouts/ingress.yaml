@@ -1,0 +1,19 @@
+# Dashboard de Argo Rollouts en http://rollouts.fcore.test
+# Sin autenticación: solo para el clúster local del laboratorio.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argo-rollouts-dashboard
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: rollouts.fcore.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: argo-rollouts-dashboard
+                port:
+                  number: 3100
