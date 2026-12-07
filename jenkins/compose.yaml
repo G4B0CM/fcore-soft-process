@@ -1,0 +1,53 @@
+name: fcore-ci
+
+services:
+  jenkins:
+    build: .
+    image: fcore-jenkins:local
+    container_name: fcore-jenkins
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:8080"
+    # Secretos (PAT de GitHub, SMTP, admin) -> jenkins/.env (ignorado por git)
+    env_file: .env
+    # Acceso al socket de Docker del host para construir imágenes en la etapa de empaquetado
+    group_add:
+      - "0"
+    volumes:
+      - fcore_jenkins_home:/var/jenkins_home
+      - ./casc:/var/jenkins_casc:ro
+      - sonar_secrets:/run/sonar:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      sonar-init:
+        condition: service_completed_successfully
+
+  sonarqube:
+    image: sonarqube:community
+    container_name: fcore-sonarqube
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - sonar_data:/opt/sonarqube/data
+      - sonar_extensions:/opt/sonarqube/extensions
+      - sonar_logs:/opt/sonarqube/logs
+
+  # Una sola vez por arranque: fija la clave de admin, genera el token de Jenkins y el webhook
+  sonar-init:
+    image: curlimages/curl:latest
+    user: root
+    env_file: .env
+    entrypoint: ["sh", "/init.sh"]
+    volumes:
+      - ./sonar/init.sh:/init.sh:ro
+      - sonar_secrets:/out
+    depends_on:
+      - sonarqube
+
+volumes:
+  fcore_jenkins_home:
+  sonar_data:
+  sonar_extensions:
+  sonar_logs:
+  sonar_secrets:

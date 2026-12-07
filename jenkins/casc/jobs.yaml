@@ -1,0 +1,40 @@
+# Job Multibranch: Jenkins descubre las ramas GitFlow y los PRs del repo privado y crea
+# un sub-job por cada uno que tenga Jenkinsfile.
+jobs:
+  - script: |
+      multibranchPipelineJob('FCORE') {
+        displayName('FCORE')
+        description('GitFlow: feature/* bug-fix/* refactor/* -> dev -> main. Build, calidad, SonarQube y empaquetado según la rama.')
+        branchSources {
+          branchSource {
+            source {
+              github {
+                id('fcore-github')
+                repoOwner('G4B0CM')
+                repository('fcore-soft-process')
+                repositoryUrl('https://github.com/G4B0CM/fcore-soft-process')
+                configuredByUrl(true)
+                credentialsId('github-pat')
+                traits {
+                  // Ramas: excluye las que ya tienen un PR abierto (se construyen como PR-N)
+                  gitHubBranchDiscovery { strategyId(1) }
+                  // PRs del mismo repo: se construye el merge con la rama destino
+                  gitHubPullRequestDiscovery { strategyId(1) }
+                  // Solo ramas de la estrategia GitFlow
+                  headWildcardFilter {
+                    includes('main dev feature/* bug-fix/* refactor/* PR-*')
+                    excludes('')
+                  }
+                }
+              }
+            }
+          }
+        }
+        orphanedItemStrategy {
+          discardOldItems { numToKeep(10) }
+        }
+        // Jenkins local no recibe webhooks: escanea GitHub cada 2 minutos
+        triggers {
+          periodicFolderTrigger { interval('2m') }
+        }
+      }

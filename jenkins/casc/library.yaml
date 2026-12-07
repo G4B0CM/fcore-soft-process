@@ -1,0 +1,18 @@
+# Shared Library "fcore-lib": vive en jenkins/shared-library/ del mismo repositorio.
+# El Jenkinsfile la carga con la versión de su propia rama, así un cambio en la librería
+# se prueba en una feature branch antes de llegar a main.
+unclassified:
+  globalLibraries:
+    libraries:
+      - name: fcore-lib
+        defaultVersion: main
+        implicit: false
+        allowVersionOverride: true
+        includeInChangesets: false
+        retriever:
+          modernSCM:
+            libraryPath: jenkins/shared-library/
+            scm:
+              git:
+                remote: "${FCORE_REPO_URL}"
+                credentialsId: github-pat

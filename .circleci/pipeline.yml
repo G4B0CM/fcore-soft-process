@@ -1,0 +1,466 @@
+# Pipeline CI de FCORE en CircleCI (continuación de .circleci/config.yml).
+# Traslado del pipeline de Jenkins con la estrategia GitFlow:
+#   feature/*, bug-fix/*, refactor/*  -> workflows de validación solo del módulo que cambió
+#   dev                               -> integración completa + SonarQube
+#   main                              -> lo anterior + aprobación manual + imágenes Docker
+version: 2.1
+
+# Los activa el setup workflow según los archivos cambiados (ejecución selectiva)
+parameters:
+  run-backend:
+    type: boolean
+    default: false
+  run-frontend:
+    type: boolean
+    default: false
+  run-all:
+    type: boolean
+    default: false
+
+# ---------------------------------------------------------------------------
+# Executors: entornos reutilizables (equivalen a los agentes de Jenkins)
+# ---------------------------------------------------------------------------
+executors:
+  python:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium
+    working_directory: ~/fcore
+  node:
+    docker:
+      - image: cimg/node:22.12
+    resource_class: medium
+    working_directory: ~/fcore
+  sonar:
+    docker:
+      - image: cimg/node:22.12
+      # SonarQube efímero como contenedor de servicio, accesible en localhost:9000
+      - image: sonarqube:community
+        environment:
+          SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    resource_class: large
+    working_directory: ~/fcore
+  base:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    working_directory: ~/fcore
+
+# ---------------------------------------------------------------------------
+# Commands: pasos reutilizables (equivalen a la Shared Library de Jenkins)
+# ---------------------------------------------------------------------------
+commands:
+  preparar-python:
+    description: venv de BE-FCORE con cache por hash de requirements.txt y versión exacta de Python
+    steps:
+      # La versión exacta entra en la clave: si la imagen cimg/python:3.11 sube de parche,
+      # el venv anterior queda con bin/python apuntando a un intérprete que ya no existe
+      - run:
+          name: Versión de Python para la clave de cache
+          command: python --version > .ci-version-python && cat .ci-version-python
+      - restore_cache:
+          keys:
+            - v2-venv-{{ arch }}-{{ checksum ".ci-version-python" }}-{{ checksum "BE-FCORE/requirements.txt" }}
+      - run:
+          name: Dependencias Python (solo si no hubo cache)
+          working_directory: BE-FCORE
+          command: |
+            if [ -x .venv/bin/python ] && .venv/bin/python -c 'import flake8, pytest' 2>/dev/null; then
+              echo "CACHE HIT venv: dependencias reutilizadas"
+            else
+              echo "CACHE MISS venv: instalando dependencias"
+              rm -rf .venv
+              python -m venv .venv
+              .venv/bin/pip install --quiet -r requirements.txt pytest-cov flake8 diff_cover
+            fi
+      - save_cache:
+          key: v2-venv-{{ arch }}-{{ checksum ".ci-version-python" }}-{{ checksum "BE-FCORE/requirements.txt" }}
+          paths:
+            - BE-FCORE/.venv
+
+  preparar-node:
+    description: node_modules de fe-fcore con cache por hash de package-lock.json y versión de Node
+    steps:
+      - run:
+          name: Versión de Node para la clave de cache
+          command: node --version > .ci-version-node && cat .ci-version-node
+      - restore_cache:
+          keys:
+            - v2-node-modules-{{ arch }}-{{ checksum ".ci-version-node" }}-{{ checksum "fe-fcore/package-lock.json" }}
+      - run:
+          name: Dependencias Node (solo si no hubo cache)
+          working_directory: fe-fcore
+          command: |
+            if [ -d node_modules ]; then
+              echo "CACHE HIT node_modules: dependencias reutilizadas"
+            else
+              echo "CACHE MISS node_modules: npm ci"
+              npm ci --no-audit --no-fund
+            fi
+      - save_cache:
+          key: v2-node-modules-{{ arch }}-{{ checksum ".ci-version-node" }}-{{ checksum "fe-fcore/package-lock.json" }}
+          paths:
+            - fe-fcore/node_modules
+
+  traer-rama-base:
+    description: Descarga la rama base (dev o main) para comparar issues nuevos
+    steps:
+      - run:
+          name: Rama base para el quality gate
+          command: |
+            BASE=$(bash .circleci/scripts/rama-base.sh)
+            git fetch --quiet origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}"
+            echo "export BASE=origin/${BASE}" >> "$BASH_ENV"
+            echo "Issues nuevos se comparan contra origin/${BASE}"
+
+  notificar-fallo:
+    description: Correo de FALLO si algún paso anterior del job falló
+    steps:
+      - run:
+          name: Notificar fallo por correo
+          when: on_fail
+          command: bash .circleci/scripts/notificar.sh FALLO "Falló el job ${CIRCLE_JOB}"
+
+# ---------------------------------------------------------------------------
+# Jobs
+# ---------------------------------------------------------------------------
+jobs:
+  backend-lint:
+    executor: python
+    steps:
+      - checkout
+      - preparar-python
+      - run:
+          name: flake8 · errores graves (rompen el build)
+          working_directory: BE-FCORE
+          command: .venv/bin/flake8 --select=E9,F63,F7,F82 --show-source fcore tests
+      - run:
+          name: flake8 · reporte completo
+          working_directory: BE-FCORE
+          command: |
+            mkdir -p reports
+            .venv/bin/flake8 --exit-zero --output-file=reports/flake8.txt \
+              --format='BE-FCORE/%(path)s:%(row)d:%(col)d: %(code)s %(text)s' fcore tests
+            echo "flake8: $(wc -l < reports/flake8.txt) avisos en total"
+      - traer-rama-base
+      - run:
+          name: Quality gate · issues nuevos en líneas cambiadas (diff-quality)
+          command: |
+            PATH="$PWD/BE-FCORE/.venv/bin:$PATH" diff-quality --violations=flake8 \
+              --options="--max-line-length=120" --compare-branch="$BASE" \
+              --ignore-staged --ignore-unstaged --fail-under=100 --html-report BE-FCORE/reports/diff-quality.html
+      - persist_to_workspace:
+          root: .
+          paths:
+            - BE-FCORE/reports/flake8.txt
+      - store_artifacts:
+          path: BE-FCORE/reports
+          destination: backend-lint
+      - notificar-fallo
+
+  backend-test:
+    executor: python
+    # Paralelismo dentro del job: los tests se reparten entre 2 contenedores por tiempos
+    parallelism: 2
+    steps:
+      - checkout
+      - preparar-python
+      - run:
+          name: pytest (reparto por tiempos entre nodos)
+          working_directory: BE-FCORE
+          command: |
+            mkdir -p reports ../cobertura
+            TESTS=$(circleci tests glob "tests/**/test_*.py" | circleci tests split --split-by=timings)
+            echo "Nodo ${CIRCLE_NODE_INDEX}/${CIRCLE_NODE_TOTAL} ejecuta: ${TESTS}"
+            SECRET_KEY=circleci-test-key ALGORITHM=HS256 PYTHONPATH=. \
+            COVERAGE_FILE="../cobertura/.coverage.${CIRCLE_NODE_INDEX}" \
+              .venv/bin/python -m pytest ${TESTS} -q -p no:cacheprovider -o junit_family=xunit1 \
+                --junitxml=reports/junit.xml --cov=fcore --cov-report=
+      - run:
+          name: Fallo simulado (commit con [simular-fallo])
+          command: |
+            if git log -1 --pretty=%B | grep -q '\[simular-fallo\]'; then
+              echo "Fallo simulado para demostrar la notificación de error"; exit 1
+            fi
+      - store_test_results:
+          path: BE-FCORE/reports
+      - persist_to_workspace:
+          root: .
+          paths:
+            - cobertura
+      - notificar-fallo
+
+  backend-coverage:
+    executor: python
+    steps:
+      - checkout
+      - preparar-python
+      - attach_workspace:
+          at: .
+      - run:
+          name: Cobertura combinada de los nodos (mínimo 70 %)
+          working_directory: BE-FCORE
+          command: |
+            mkdir -p reports
+            .venv/bin/coverage combine ../cobertura/.coverage.*
+            .venv/bin/coverage report --fail-under=70
+            .venv/bin/coverage xml -o reports/coverage.xml
+            .venv/bin/coverage html -d reports/htmlcov
+      - persist_to_workspace:
+          root: .
+          paths:
+            - BE-FCORE/reports/coverage.xml
+      - store_artifacts:
+          path: BE-FCORE/reports/htmlcov
+          destination: cobertura-backend
+      - notificar-fallo
+
+  frontend-lint:
+    executor: node
+    steps:
+      - checkout
+      - preparar-node
+      - run:
+          name: ESLint (reporte JSON)
+          working_directory: fe-fcore
+          command: |
+            mkdir -p reports
+            set +e
+            npx eslint . -f json -o reports/eslint.json
+            rc=$?
+            set -e
+            [ "$rc" -le 1 ] || { echo "ESLint terminó con error interno ($rc)"; exit "$rc"; }
+      - traer-rama-base
+      - run:
+          name: Quality gate · issues nuevos en líneas cambiadas
+          command: node .circleci/scripts/eslint-nuevos.js fe-fcore/reports/eslint.json "$BASE"
+      - persist_to_workspace:
+          root: .
+          paths:
+            - fe-fcore/reports/eslint.json
+      - store_artifacts:
+          path: fe-fcore/reports
+          destination: frontend-lint
+      - notificar-fallo
+
+  frontend-typecheck:
+    executor: node
+    steps:
+      - checkout
+      - preparar-node
+      - run:
+          name: TypeScript (tsc --noEmit)
+          working_directory: fe-fcore
+          command: npx tsc --noEmit
+      - notificar-fallo
+
+  frontend-build:
+    executor: node
+    steps:
+      - run:
+          name: next build solo en dev, main y PRs
+          command: |
+            if [ "$CIRCLE_BRANCH" != "dev" ] && [ "$CIRCLE_BRANCH" != "main" ] && [ -z "${CIRCLE_PULL_REQUEST:-}" ]; then
+              echo "Rama ${CIRCLE_BRANCH} sin PR: next build se omite"
+              circleci-agent step halt
+            fi
+      - checkout
+      - preparar-node
+      - restore_cache:
+          keys:
+            - v1-next-{{ .Branch }}-{{ .Revision }}
+            - v1-next-{{ .Branch }}-
+            - v1-next-
+      - run:
+          name: next build
+          working_directory: fe-fcore
+          environment:
+            NEXT_TELEMETRY_DISABLED: "1"
+            NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+          command: npm run build
+      - save_cache:
+          key: v1-next-{{ .Branch }}-{{ .Revision }}
+          paths:
+            - fe-fcore/.next/cache
+      - notificar-fallo
+
+  sonarqube:
+    executor: sonar
+    steps:
+      # Clon completo: el checkout blobless por defecto deja blobs sin descargar y el
+      # git blame de SonarQube (JGit) falla con "Missing blob"
+      - checkout:
+          method: full
+      - attach_workspace:
+          at: .
+      - run:
+          name: Esperar SonarQube y crear token
+          command: |
+            for i in $(seq 1 60); do
+              curl -fs http://localhost:9000/api/system/status | grep -q '"status":"UP"' && break
+              sleep 5
+            done
+            CLAVE="Ci-$(openssl rand -hex 8)-X9"
+            curl -fs -u admin:admin -X POST http://localhost:9000/api/users/change_password \
+              --data-urlencode login=admin --data-urlencode previousPassword=admin --data-urlencode "password=${CLAVE}"
+            TOKEN=$(curl -fs -u "admin:${CLAVE}" -X POST http://localhost:9000/api/user_tokens/generate \
+              --data-urlencode name=circleci | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+            echo "export SONAR_TOKEN=${TOKEN}" >> "$BASH_ENV"
+      - run:
+          name: sonar-scanner + quality gate
+          no_output_timeout: 15m
+          command: |
+            npx --yes @sonar/scan \
+              -Dsonar.host.url=http://localhost:9000 \
+              -Dsonar.projectKey="fcore-${CIRCLE_BRANCH//\//_}" \
+              -Dsonar.projectVersion="${CIRCLE_SHA1:0:8}" \
+              -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=300
+      - notificar-fallo
+
+  docker-imagen:
+    description: Imagen Docker de un módulo (se usa con matrix para backend y frontend)
+    parameters:
+      modulo:
+        type: enum
+        enum: [backend, frontend]
+    executor: base
+    steps:
+      - checkout
+      - setup_remote_docker
+      - run:
+          name: docker build fcore-<< parameters.modulo >>
+          command: |
+            case "<< parameters.modulo >>" in
+              backend)  CONTEXTO=BE-FCORE; ARGS="" ;;
+              frontend) CONTEXTO=fe-fcore; ARGS="--build-arg NEXT_PUBLIC_API_BASE_URL=http://localhost:8000" ;;
+            esac
+            docker build ${ARGS} --label org.opencontainers.image.revision="${CIRCLE_SHA1}" \
+              -t "fcore-<< parameters.modulo >>:${CIRCLE_SHA1:0:8}" "$CONTEXTO"
+            docker image ls "fcore-<< parameters.modulo >>"
+      - notificar-fallo
+
+  notificar:
+    description: Correo con el estado del workflow (éxito o espera de aprobación)
+    parameters:
+      estado:
+        type: enum
+        enum: [EXITO, APROBACION]
+      detalle:
+        type: string
+    executor: base
+    steps:
+      - checkout
+      - run:
+          name: Notificar << parameters.estado >> por correo
+          command: bash .circleci/scripts/notificar.sh << parameters.estado >> "<< parameters.detalle >>"
+
+# ---------------------------------------------------------------------------
+# Workflows
+# ---------------------------------------------------------------------------
+workflows:
+  # Ramas de trabajo: solo el módulo que cambió; los fallos avisan por correo
+  validacion-backend:
+    when:
+      and:
+        - or:
+            - << pipeline.parameters.run-backend >>
+            - << pipeline.parameters.run-all >>
+        - not:
+            or:
+              - equal: [main, << pipeline.git.branch >>]
+              - equal: [dev, << pipeline.git.branch >>]
+    jobs:
+      - backend-lint:
+          context: fcore-notificaciones
+      - backend-test:
+          context: fcore-notificaciones
+      - backend-coverage:
+          context: fcore-notificaciones
+          requires: [backend-test]
+
+  validacion-frontend:
+    when:
+      and:
+        - or:
+            - << pipeline.parameters.run-frontend >>
+            - << pipeline.parameters.run-all >>
+        - not:
+            or:
+              - equal: [main, << pipeline.git.branch >>]
+              - equal: [dev, << pipeline.git.branch >>]
+    jobs:
+      - frontend-lint:
+          context: fcore-notificaciones
+      - frontend-typecheck:
+          context: fcore-notificaciones
+      - frontend-build:
+          context: fcore-notificaciones
+          requires: [frontend-lint, frontend-typecheck]
+
+  # Ramas de integración: todo, SonarQube y, en main, aprobación + imágenes Docker
+  integracion:
+    when:
+      or:
+        - equal: [main, << pipeline.git.branch >>]
+        - equal: [dev, << pipeline.git.branch >>]
+    jobs:
+      - backend-lint:
+          context: fcore-notificaciones
+      - backend-test:
+          context: fcore-notificaciones
+      - backend-coverage:
+          context: fcore-notificaciones
+          requires: [backend-test]
+      - frontend-lint:
+          context: fcore-notificaciones
+      - frontend-typecheck:
+          context: fcore-notificaciones
+      - frontend-build:
+          context: fcore-notificaciones
+          requires: [frontend-lint, frontend-typecheck]
+      - sonarqube:
+          context: fcore-notificaciones
+          requires: [backend-lint, backend-coverage, frontend-lint]
+      - notificar:
+          name: notificar-exito-dev
+          estado: EXITO
+          detalle: Integración completa en dev (lint, tests, cobertura, build y SonarQube)
+          context: fcore-notificaciones
+          requires: [sonarqube, frontend-build]
+          filters:
+            branches:
+              only: dev
+      - notificar:
+          name: notificar-aprobacion
+          estado: APROBACION
+          detalle: main validado; aprueba el job aprobar-release para construir las imágenes
+          context: fcore-notificaciones
+          requires: [sonarqube, frontend-build]
+          filters:
+            branches:
+              only: main
+      - aprobar-release:
+          type: approval
+          requires: [sonarqube, frontend-build]
+          filters:
+            branches:
+              only: main
+      - docker-imagen:
+          name: docker-imagen-<< matrix.modulo >>
+          matrix:
+            parameters:
+              modulo: [backend, frontend]
+          context: fcore-notificaciones
+          requires: [aprobar-release]
+          filters:
+            branches:
+              only: main
+      - notificar:
+          name: notificar-exito-main
+          estado: EXITO
+          detalle: Release en main con imágenes fcore-backend y fcore-frontend
+          context: fcore-notificaciones
+          requires: [docker-imagen-backend, docker-imagen-frontend]
+          filters:
+            branches:
+              only: main

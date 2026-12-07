@@ -1,0 +1,24 @@
+# Configuración dinámica de CircleCI (setup workflow).
+# 1) Detecta qué carpetas cambiaron respecto de dev (estrategia GitFlow).
+# 2) Activa los parámetros correspondientes y continúa con .circleci/pipeline.yml,
+#    que solo ejecuta los workflows de los módulos afectados.
+# Requiere "Enable dynamic config using setup workflows" en Project Settings → Advanced.
+version: 2.1
+setup: true
+
+orbs:
+  path-filtering: circleci/path-filtering@3.0.0
+
+workflows:
+  detectar-cambios:
+    jobs:
+      - path-filtering/filter:
+          name: detectar-modulos
+          base-revision: dev
+          config-path: .circleci/pipeline.yml
+          # regex (grep -P) → parámetro → valor
+          mapping: |
+            BE-FCORE/.* run-backend true
+            fe-fcore/.* run-frontend true
+            \.circleci/.* run-all true
+            sonar-project\.properties run-all true
