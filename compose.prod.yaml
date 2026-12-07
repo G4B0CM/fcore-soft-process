@@ -1,0 +1,65 @@
+services:
+  # Base de Datos
+  db:
+    image: timescale/timescaledb:2.17.2-pg14
+    container_name: fcore-db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Backend (FastAPI)
+  backend:
+    build:
+      context: ./BE-FCORE
+      dockerfile: Dockerfile
+      # --- BORRA LOS ARGS DE AQUÍ, NO LOS NECESITA ---
+    container_name: fcore-backend
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      SECRET_KEY: ${SECRET_KEY:?Define SECRET_KEY en .env}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      NEXT_PUBLIC_HOST: ${NEXT_PUBLIC_HOST}
+      PYTHONPATH: /app
+
+  # Frontend (Next.js)
+  frontend:
+    build:
+      context: ./fe-fcore
+      # Asegúrate que el archivo en la carpeta fe-fcore se llame "Dockerfile"
+      dockerfile: Dockerfile
+      # --- PEGA LOS ARGS AQUÍ (ESTO ES LO QUE FALTABA) ---
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+        NEXT_PUBLIC_HOST: ${NEXT_PUBLIC_HOST}
+      # ---------------------------------------------------
+    container_name: fcore-frontend
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+      NEXT_PUBLIC_HOST: ${NEXT_PUBLIC_HOST}
+      NEXT_PUBLIC_COOKIE_SAMESITE: "lax"
+
+volumes:
+  postgres_data:
