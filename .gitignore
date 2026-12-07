@@ -1,0 +1,105 @@
+# =====================================================================
+# fcore-soft-process — reglas de exclusión
+# Principio: nada de credenciales, estado local ni artefactos generados.
+# =====================================================================
+
+# --- Secretos y credenciales -----------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+credenciales*
+!credenciales*.example
+secrets/
+*.secret.yaml
+*.secret.yml
+*-secret.yaml
+*-secret.yml
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+*.gpg
+*.asc
+.netrc
+.npmrc
+.pypirc
+.docker/config.json
+credentials.json
+service-account*.json
+token*.txt
+
+# --- Kubernetes / Argo -----------------------------------------------
+kubeconfig
+*.kubeconfig
+.kube/
+argocd-*-password*.txt
+# Salida temporal de kubectl/kustomize/helm
+*.rendered.yaml
+charts/*.tgz
+.helm/
+
+# --- Terraform --------------------------------------------------------
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+.terraform.lock.hcl
+
+# --- Herramientas de IA y agentes (configuración local) ---------------
+.claude/settings.local.json
+.claude/*.local.*
+CLAUDE.local.md
+.cursor/
+.aider*
+
+# --- Editores e IDEs --------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+.history/
+
+# --- Sistema operativo ------------------------------------------------
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# --- Office: archivos temporales y de bloqueo --------------------------
+~$*
+*.tmp
+*.bak
+
+# --- Lenguajes y dependencias ------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+node_modules/
+dist/
+build/
+target/
+coverage/
+*.log
+logs/
+
+# --- Artefactos temporales de las pruebas -----------------------------
+tmp/
+.tmp/
+*.out
