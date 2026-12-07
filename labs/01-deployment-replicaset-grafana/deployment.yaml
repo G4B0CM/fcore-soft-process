@@ -1,0 +1,102 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels:
+    app: grafana
+spec:
+  replicas: 3                 # el ReplicaSet mantendrá siempre 3 pods
+  revisionHistoryLimit: 5     # ReplicaSets antiguos que se guardan para rollback
+  selector:
+    matchLabels:
+      app: grafana
+  strategy:
+    type: RollingUpdate       # actualización sin caída
+    rollingUpdate:
+      maxUnavailable: 0       # nunca baja de 3 pods listos atendiendo
+      maxSurge: 1             # se crea de a 1 pod nuevo: Grafana arranca sin competir por
+                              # el bloqueo de PostgreSQL con otra réplica
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      # Espera a que PostgreSQL acepte conexiones antes de arrancar Grafana
+      initContainers:
+        - name: esperar-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U grafana; do echo 'esperando PostgreSQL...'; sleep 2; done"]
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.2.0
+          ports:
+            - containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef: { name: grafana-credenciales, key: admin-user }
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: grafana-credenciales, key: admin-password }
+            # Estado compartido: todas las réplicas usan la misma base
+            - name: GF_DATABASE_TYPE
+              value: postgres
+            - name: GF_DATABASE_HOST
+              value: postgres:5432
+            - name: GF_DATABASE_NAME
+              value: grafana
+            - name: GF_DATABASE_USER
+              value: grafana
+            - name: GF_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: grafana-credenciales, key: db-password }
+            - name: GF_DATABASE_SSL_MODE
+              value: disable
+            - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
+              value: /var/lib/grafana/dashboards/k8s-vivo.json
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_UPDATES
+              value: "false"
+          # Al apagarse, el pod sigue atendiendo 5 s mientras el Service deja de enviarle
+          # tráfico; sin esto, una petición puede llegar a un pod que ya está cerrando
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          readinessProbe:             # recibe tráfico solo cuando responde
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:              # se reinicia si deja de responder
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: datasources
+              mountPath: /etc/grafana/provisioning/datasources
+            - name: dashboards-provider
+              mountPath: /etc/grafana/provisioning/dashboards
+            - name: dashboard-lab
+              mountPath: /var/lib/grafana/dashboards
+      volumes:
+        - name: datasources
+          configMap: { name: grafana-datasources }
+        - name: dashboards-provider
+          configMap: { name: grafana-dashboards-provider }
+        - name: dashboard-lab
+          configMap: { name: grafana-dashboard-lab }

@@ -1,0 +1,19 @@
+# Aplica todo el laboratorio con: kubectl apply -k labs/01-deployment-replicaset-grafana/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: lab-grafana
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - monitoreo.yaml
+  - grafana-provisioning.yaml
+  - deployment.yaml
+  - service.yaml
+
+# El Secret se genera desde un archivo local que no se versiona (ver credenciales.env.example).
+# Kustomize agrega un sufijo con el hash del contenido y actualiza las referencias,
+# así que cambiar una credencial reinicia los pods de forma ordenada.
+secretGenerator:
+  - name: grafana-credenciales
+    envs:
+      - credenciales.env

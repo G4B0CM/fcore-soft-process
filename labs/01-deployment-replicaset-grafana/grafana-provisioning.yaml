@@ -1,0 +1,699 @@
+# Aprovisionamiento declarativo: cada réplica arranca con los mismos datasources y el
+# mismo dashboard, sin configurarlos a mano en la interfaz.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        uid: prometheus-lab
+        url: http://prometheus:9090
+        isDefault: true
+        jsonData:
+          timeInterval: 5s
+      - name: TestData
+        type: grafana-testdata-datasource
+        uid: testdata-lab
+      - name: PostgreSQL (estado compartido)
+        type: grafana-postgresql-datasource
+        uid: postgres-estado
+        url: postgres:5432
+        user: grafana
+        jsonData:
+          database: grafana
+          sslmode: disable
+          postgresVersion: 1600
+        secureJsonData:
+          password: $GF_DATABASE_PASSWORD
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards-provider
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: laboratorio
+        folder: Laboratorio Kubernetes
+        type: file
+        disableDeletion: true
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-lab
+data:
+  lab.json: |
+    {
+      "uid": "lab-k8s",
+      "title": "Laboratorio Deployment y ReplicaSet",
+      "tags": ["kubernetes", "laboratorio"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "refresh": "10s",
+      "time": { "from": "now-30m", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "type": "text",
+          "title": "Cómo está desplegado",
+          "gridPos": { "x": 0, "y": 0, "w": 24, "h": 4 },
+          "options": {
+            "mode": "markdown",
+            "content": "**Deployment `grafana`** → **ReplicaSet** → **3 Pods** detrás del Service NodePort `grafana-svc` (puerto 30300).\n\nLas réplicas no guardan estado propio: usuarios, sesiones y dashboards viven en **PostgreSQL**, así cualquier pod puede atender cualquier petición."
+          }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Sesiones activas (PostgreSQL compartido)",
+          "gridPos": { "x": 0, "y": 4, "w": 8, "h": 5 },
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-estado" },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-estado" },
+              "editorMode": "code",
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT count(*) AS sesiones FROM user_auth_token WHERE revoked_at = 0"
+            }
+          ],
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value" },
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "none" }, "overrides": [] }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Usuarios registrados",
+          "gridPos": { "x": 8, "y": 4, "w": 8, "h": 5 },
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-estado" },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-estado" },
+              "editorMode": "code",
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT count(*) AS usuarios FROM \"user\""
+            }
+          ],
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value" },
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" }, "unit": "none" }, "overrides": [] }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Dashboards guardados",
+          "gridPos": { "x": 16, "y": 4, "w": 8, "h": 5 },
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-estado" },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-estado" },
+              "editorMode": "code",
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT count(*) AS dashboards FROM dashboard WHERE is_folder = false"
+            }
+          ],
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value" },
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "purple" }, "unit": "none" }, "overrides": [] }
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Carga simulada por réplica (TestData)",
+          "gridPos": { "x": 0, "y": 9, "w": 24, "h": 9 },
+          "datasource": { "type": "grafana-testdata-datasource", "uid": "testdata-lab" },
+          "targets": [
+            { "refId": "A", "datasource": { "type": "grafana-testdata-datasource", "uid": "testdata-lab" }, "scenarioId": "random_walk", "seriesCount": 1, "alias": "réplica 1" },
+            { "refId": "B", "datasource": { "type": "grafana-testdata-datasource", "uid": "testdata-lab" }, "scenarioId": "random_walk", "seriesCount": 1, "alias": "réplica 2" },
+            { "refId": "C", "datasource": { "type": "grafana-testdata-datasource", "uid": "testdata-lab" }, "scenarioId": "random_walk", "seriesCount": 1, "alias": "réplica 3" }
+          ],
+          "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+          "fieldConfig": { "defaults": { "custom": { "lineWidth": 2, "fillOpacity": 10 }, "unit": "percent" }, "overrides": [] }
+        }
+      ]
+    }
+  k8s-vivo.json: |
+    {
+      "uid": "k8s-vivo",
+      "title": "Deployment y ReplicaSet en vivo",
+      "tags": [
+        "kubernetes",
+        "laboratorio"
+      ],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "refresh": "5s",
+      "time": {
+        "from": "now-10m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Réplicas deseadas",
+          "description": "spec.replicas del Deployment grafana",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_deployment_spec_replicas{deployment=\"grafana\"}",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "blue"
+              },
+              "unit": "none",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Réplicas disponibles",
+          "description": "Pods listos que reciben tráfico",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_deployment_status_replicas_available{deployment=\"grafana\"}",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "green"
+              },
+              "unit": "none",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "ReplicaSets (historial)",
+          "description": "Uno por cada versión de la plantilla (historial para rollback)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "count(kube_replicaset_owner{owner_kind=\"Deployment\",owner_name=\"grafana\"})",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "purple"
+              },
+              "unit": "none",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Reinicios de contenedores",
+          "description": "Reinicios de los pods actuales de Grafana",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 18,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "sum(kube_pod_container_status_restarts_total{container=\"grafana\"})",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "orange"
+              },
+              "unit": "none",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Réplicas deseadas vs. disponibles",
+          "description": "Escalado y auto-recuperación: la línea de disponibles alcanza a la de deseadas",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 5,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_deployment_spec_replicas{deployment=\"grafana\"}",
+              "legendFormat": "deseadas",
+              "range": true,
+              "instant": false,
+              "format": "time_series"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_deployment_status_replicas_available{deployment=\"grafana\"}",
+              "legendFormat": "disponibles",
+              "range": true,
+              "instant": false,
+              "format": "time_series"
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_deployment_status_replicas_unavailable{deployment=\"grafana\"}",
+              "legendFormat": "no disponibles",
+              "range": true,
+              "instant": false,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 0,
+                "lineInterpolation": "stepAfter",
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Pods por ReplicaSet",
+          "description": "Cada línea es un ReplicaSet: en un rolling update el nuevo sube mientras el anterior baja a 0",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 5,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_replicaset_status_replicas * on (replicaset) group_left() (kube_replicaset_owner{owner_kind=\"Deployment\",owner_name=\"grafana\"})",
+              "legendFormat": "{{replicaset}}",
+              "range": true,
+              "instant": false,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "custom": {
+                "lineWidth": 3,
+                "fillOpacity": 0,
+                "lineInterpolation": "stepAfter",
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Peticiones HTTP por réplica",
+          "description": "El Service reparte el tráfico entre las réplicas listas",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 14,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "sum by (pod) (rate(grafana_http_request_duration_seconds_count{job=\"grafana\"}[1m]))",
+              "legendFormat": "{{pod}}",
+              "range": true,
+              "instant": false,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 15,
+                "lineInterpolation": "smooth",
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Memoria por réplica",
+          "description": "Memoria residente de cada pod de Grafana",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 14,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "process_resident_memory_bytes{job=\"grafana\"}",
+              "legendFormat": "{{pod}}",
+              "range": true,
+              "instant": false,
+              "format": "time_series"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 15,
+                "lineInterpolation": "smooth",
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 9,
+          "type": "table",
+          "title": "Pods actuales y su ReplicaSet",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-lab"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 23,
+            "w": 24,
+            "h": 7
+          },
+          "description": "Cadena de dueños: cada pod pertenece a un ReplicaSet, y el ReplicaSet al Deployment",
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-lab"
+              },
+              "expr": "kube_pod_owner{owner_kind=\"ReplicaSet\",owner_name=~\"grafana-.*\"} * on (pod) group_left(phase) (kube_pod_status_phase{phase=\"Running\"} == 1)",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Value": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true,
+                  "namespace": true,
+                  "owner_is_controller": true,
+                  "owner_kind": true,
+                  "uid": true
+                },
+                "renameByName": {
+                  "pod": "Pod",
+                  "owner_name": "ReplicaSet",
+                  "phase": "Fase"
+                },
+                "indexByName": {
+                  "pod": 0,
+                  "owner_name": 1,
+                  "phase": 2
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "sortBy": [
+              {
+                "displayName": "ReplicaSet"
+              }
+            ]
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          }
+        }
+      ]
+    }
